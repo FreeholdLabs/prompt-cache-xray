@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>KV Prefix-Cache Diff Inspector · Prompt-Cache X-Ray | FreeholdLabs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<style>
+  :root {
+    --bg: #070a10;
+    --panel: #0d131f;
+    --panel-hi: #11192a;
+    --border: #1e293b;
+    --cyan: #38bdf8;
+    --green: #22c55e;
+    --red: #ef4444;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --dim: #64748b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+    line-height: 1.5;
+  }
+  .mono { font-family: 'JetBrains Mono', monospace; }
+  .wrap { max-width: 1260px; margin: 0 auto; padding: 30px 20px 64px; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+    gap: 16px; padding-bottom: 20px; border-bottom: 1px solid var(--border);
+  }
+  .eyebrow { color: var(--cyan); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+  h1 { margin: 4px 0 6px; font-size: clamp(22px, 2.8vw, 28px); font-weight: 800; letter-spacing: -0.02em; }
+  .sub { margin: 0; color: var(--muted); font-size: 13.5px; max-width: 720px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, select, input[type="number"] {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 12px; font-size: 12.5px; font-weight: 600;
+    font-family: inherit; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--cyan); }
+  button.active { background: rgba(56, 189, 248, 0.15); border-color: var(--cyan); color: var(--cyan); }
+  button.sim-on { background: rgba(34, 197, 94, 0.16); border-color: var(--green); color: var(--green); }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin-top: 16px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 16px; }
+  @media (max-width: 860px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; }
+  .stat .k { font-size: 11px; color: var(--dim); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 18px; font-weight: 800; margin-top: 4px; }
+  .ruler { display: grid; grid-template-columns: repeat(48, 1fr); gap: 3px; margin: 14px 0 6px; }
+  .blk { height: 28px; border-radius: 3px; }
+  .blk.match { background: var(--green); opacity: 0.92; }
+  .blk.bust-edge { background: var(--red); box-shadow: 0 0 10px rgba(239,68,68,0.65); }
+  .blk.bust-tail { background: rgba(239, 68, 68, 0.30); }
+  .waterfall {
+    max-height: 270px; overflow-y: auto; background: #05080d;
+    border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; font-size: 12px;
+  }
+  .wf-row { display: grid; grid-template-columns: 78px 1fr 170px; gap: 12px; padding: 4px 6px; border-radius: 5px; align-items: center; }
+  .wf-row.bust-row { background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.38); }
+  .hex-pair { display: inline-block; width: 42px; text-align: center; padding: 1px 2px; border-radius: 3px; }
+  .hex-ok { color: var(--green); }
+  .hex-first-bust { background: var(--red); color: #fff; font-weight: 700; }
+  .hex-after { color: #fca5a5; }
+  .editors { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 16px; }
+  @media (max-width: 860px) { .editors { grid-template-columns: 1fr; } }
+  textarea {
+    width: 100%; height: 210px; background: #05080d; color: #cbd5e1;
+    border: 1px solid var(--border); border-radius: 9px; padding: 12px;
+    font-size: 12px; resize: vertical;
+  }
+  footer {
+    margin-top: 32px; padding-top: 14px; border-top: 1px solid var(--border);
+    font-size: 12px; color: var(--dim); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  }
+  footer a { color: var(--cyan); text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">FreeholdLabs · Client-Side KV Prefix-Cache Inspector</div>
+      <h1>Paged-Attention Block Ruler &amp; UTF-8 Byte Waterfall</h1>
+      <p class="sub">100% browser-local AST &amp; UTF-8 byte comparator for OpenAI, Anthropic, Gemini <code>/v1beta/openai/</code>, <code>vLLM</code>, <code>SGLang</code>, <code>llama.cpp</code> &amp; <code>TensorFold</code> payloads.</p>
+    </div>
+    <div class="toolbar">
+      <select id="presetSel">
+        <option value="owui">Preset: Open WebUI &lt;memory_context&gt; Bust</option>
+        <option value="ts">Preset: Agent System ISO Timestamp Bust</option>
+        <option value="tools">Preset: Non-Deterministic MCP tools[] Order</option>
+        <option value="clean">Preset: Clean Append-Only Multi-Turn</option>
+      </select>
+      <button id="btn16" class="mono active">16-tok Blocks</button>
+      <button id="btn64" class="mono">64-tok Blocks</button>
+      <button id="btnSim">[Simulate Prefix Fix]</button>
+      <button id="btnSvg" class="mono">[Export Redacted Prefix-Diff SVG]</button>
+    </div>
+  </header>
+
+  <section class="stats">
+    <div class="stat"><div class="k">First Divergent Byte</div><div class="v mono" id="stByte">—</div></div>
+    <div class="stat"><div class="k">JSON AST Bust Path</div><div class="v mono" id="stPath" style="font-size:13.5px;word-break:break-all;">—</div></div>
+    <div class="stat"><div class="k">Invalidated KV Tokens</div><div class="v mono" id="stInv">—</div></div>
+    <div class="stat"><div class="k">Wasted Prefill (@ 2800 tok/s)</div><div class="v mono" id="stWaste">—</div></div>
+  </section>
+
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <strong id="rulerTitle">Paged-Attention Block Ruler (16-Token Pages)</strong>
+      <span class="mono" id="rulerMeta" style="font-size:12px;color:var(--muted);"></span>
+    </div>
+    <div class="ruler" id="rulerGrid"></div>
+  </section>
+
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+      <strong>Turn N-1 vs Turn N UTF-8 Byte Waterfall</strong>
+      <span class="mono" style="font-size:11.5px;color:var(--dim);">No payload bytes ever leave your browser</span>
+    </div>
+    <div class="waterfall mono" id="waterfallBox"></div>
+  </section>
+
+  <section class="editors">
+    <div class="card" style="margin-top:0;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:8px;">
+        <strong>Turn N-1 Request JSON</strong>
+        <span class="mono" style="font-size:11.5px;color:var(--dim);">Editable</span>
+      </div>
+      <textarea id="jsonPrev" class="mono"></textarea>
+    </div>
+    <div class="card" style="margin-top:0;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:8px;">
+        <strong>Turn N Request JSON</strong>
+        <span class="mono" style="font-size:11.5px;color:var(--dim);">Editable</span>
+      </div>
+      <textarea id="jsonCurr" class="mono"></textarea>
+    </div>
+  </section>
+
+  <footer>
+    <div><a href="https://github.com/FreeholdLabs/prompt-cache-xray" target="_blank" rel="noopener">FreeholdLabs/prompt-cache-xray</a> · Zero dependencies · MIT Licence</div>
+    <div>Private air-gap attestation &amp; sovereign enclave deployment: <a href="https://freeholdlabs.org/advisory" target="_blank" rel="noopener">freeholdlabs.org/advisory</a> · <code>advisory@freeholdlabs.org</code></div>
+  </footer>
+</div>
+
+<script>
+const LONG_HISTORY = Array.from({length: 14}, (_, i) => ([
+  {role: "user", content: `Subsystem audit batch #${i + 1}: verify RDMA GID table consistency, ECC counters, and thermal headroom across dual-rank coherent memory nodes.`},
+  {role: "assistant", content: `Batch #${i + 1} verified: RDMA RoCEv2 active on MTU 4096, zero uncorrected ECC events, thermal margin 39C below throttle line.`}
+])).flat();
+
+const PRESETS = {
+  owui: [
+    {
+      model: "DeepSeek-V4.1-Flash-1214",
+      messages: [
+        {role: "system", content: "You are a sovereign infrastructure assistant.\n<memory_context>\n- Preferred MTU: 9000\n</memory_context>"},
+        ...LONG_HISTORY
+      ]
+    },
+    {
+      model: "DeepSeek-V4.1-Flash-1214",
+      messages: [
+        {role: "system", content: "You are a sovereign infrastructure assistant.\n<memory_context>\n- Active cluster mode: TP=2\n- Preferred MTU: 9000\n</memory_context>"},
+        ...LONG_HISTORY,
+        {role: "user", content: "Summarise any anomalies across batches 1-14."}
+      ]
+    }
+  ],
+  ts: [
+    {
+      model: "qwen4-35b-a3b",
+      system: [{type: "text", text: "You are a deterministic code reviewer. Current timestamp: 2026-12-22T14:01:09Z"}],
+      messages: [...LONG_HISTORY]
+    },
+    {
+      model: "qwen4-35b-a3b",
+      system: [{type: "text", text: "You are a deterministic code reviewer. Current timestamp: 2026-12-22T14:01:44Z"}],
+      messages: [...LONG_HISTORY, {role: "user", content: "Check the final diff."}]
+    }
+  ],
+  tools: [
+    {
+      model: "DeepSeek-V4.1-Flash-1214",
+      tools: [
+        {type: "function", function: {name: "read_log", description: "Read log lines", parameters: {type: "object"}}},
+        {type: "function", function: {name: "check_rdma", description: "Inspect CX7 link", parameters: {type: "object"}}}
+      ],
+      messages: [{role: "system", content: "Ops assistant."}, ...LONG_HISTORY]
+    },
+    {
+      model: "DeepSeek-V4.1-Flash-1214",
+      tools: [
+        {type: "function", function: {name: "check_rdma", description: "Inspect CX7 link", parameters: {type: "object"}}},
+        {type: "function", function: {name: "read_log", description: "Read log lines", parameters: {type: "object"}}}
+      ],
+      messages: [{role: "system", content: "Ops assistant."}, ...LONG_HISTORY, {role: "user", content: "Run RDMA check."}]
+    }
+  ],
+  clean: [
+    {
+      model: "DeepSeek-V4.1-Flash-1214",
+      messages: [{role: "system", content: "You are a deterministic assistant."}, ...LONG_HISTORY]
+    },
+    {
+      model: "DeepSeek-V4.1-Flash-1214",
+      messages: [{role: "system", content: "You are a deterministic assistant."}, ...LONG_HISTORY, {role: "user", content: "Proceed to batch 15."}]
+    }
+  ]
+};
+
+let blockSize = 16;
+let simFix = false;
+let lastDiff = null;
+
+function scrubStr(s) {
+  return String(s || "")
+    .replace(/<memory_context>[\s\S]*?<\/memory_context>/gi, "")
+    .replace(/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/g, "<TIMESTAMP>")
+    .replace(/\{\{\s*CURRENT_(?:TIME|DATE|DATETIME)\s*\}\}/gi, "<TIMESTAMP>")
+    .trim();
+}
+
+function sortKeysDeep(v) {
+  if (Array.isArray(v)) return v.map(sortKeysDeep);
+  if (v && typeof v === "object") {
+    const o = {};
+    Object.keys(v).sort().forEach(k => { o[k] = sortKeysDeep(v[k]); });
+    return o;
+  }
+  return v;
+}
+
+function normalizePayload(p) {
+  const c = JSON.parse(JSON.stringify(p));
+  if (Array.isArray(c.tools)) {
+    c.tools = c.tools.map(sortKeysDeep).sort((a, b) => {
+      const na = (a.function && a.function.name) || a.name || "";
+      const nb = (b.function && b.function.name) || b.name || "";
+      return na.localeCompare(nb);
+    });
+  }
+  if (typeof c.system === "string") c.system = scrubStr(c.system);
+  else if (Array.isArray(c.system)) c.system.forEach(b => { if (b && typeof b.text === "string") b.text = scrubStr(b.text); });
+  if (Array.isArray(c.messages)) {
+    c.messages.forEach((m, i) => {
+      if (m && (i === 0 || m.role === "system") && typeof m.content === "string") m.content = scrubStr(m.content);
+    });
+  }
+  return c;
+}
+
+function linearise(p) {
+  const enc = new TextEncoder();
+  const chunks = [];
+  const spans = [];
+  let len = 0;
+  function add(path, txt) {
+    const b = enc.encode(String(txt ?? ""));
+    spans.push([len, len + b.length, path]);
+    chunks.push(b);
+    chunks.push(new Uint8Array([10]));
+    len += b.length + 1;
+  }
+  if (Array.isArray(p.tools)) {
+    p.tools.forEach((t, i) => {
+      if (t && t.function) {
+        add(`tools[${i}].function.name`, t.function.name || "");
+        add(`tools[${i}].function.description`, t.function.description || "");
+        add(`tools[${i}].function.parameters`, JSON.stringify(t.function.parameters || {}));
+      } else if (t) {
+        add(`tools[${i}].name`, t.name || "");
+        add(`tools[${i}].input_schema`, JSON.stringify(t.input_schema || {}));
+      }
+    });
+  }
+  if (typeof p.system === "string") add("system", p.system);
+  else if (Array.isArray(p.system)) p.system.forEach((b, i) => add(`system[${i}].text`, (b && b.text) || ""));
+  if (Array.isArray(p.messages)) {
+    p.messages.forEach((m, i) => {
+      if (!m) return;
+      add(`messages[${i}].role`, m.role || "");
+      if (typeof m.content === "string") add(`messages[${i}].content`, m.content);
+      else if (Array.isArray(m.content)) m.content.forEach((pt, j) => add(`messages[${i}].content[${j}].text`, pt.text || JSON.stringify(pt)));
+    });
+  }
+  const out = new Uint8Array(len);
+  let pos = 0;
+  chunks.forEach(c => { out.set(c, pos); pos += c.length; });
+  return {bytes: out, spans};
+}
+
+function computeDiff(rawA, rawB) {
+  const pA = simFix ? normalizePayload(rawA) : rawA;
+  const pB = simFix ? normalizePayload(rawB) : rawB;
+  const A = linearise(pA);
+  const B = linearise(pB);
+  const minL = Math.min(A.bytes.length, B.bytes.length);
+  let div = minL;
+  for (let i = 0; i < minL; i++) {
+    if (A.bytes[i] !== B.bytes[i]) { div = i; break; }
+  }
+  const clean = (div === A.bytes.length) && (B.bytes.length >= A.bytes.length);
+  const spList = B.spans.length >= A.spans.length ? B.spans : A.spans;
+  let path = "root", fieldOff = div;
+  for (const [s, e, p] of spList) {
+    if (div >= s && div <= e) { path = p; fieldOff = div - s; break; }
+  }
+  const prevTok = Math.max(1, Math.ceil(A.bytes.length / 4));
+  const divTok = A.bytes.length ? Math.round(prevTok * Math.min(1, div / A.bytes.length)) : 0;
+  const matchedBlocks = Math.floor(divTok / blockSize);
+  const totalBlocks = Math.max(1, Math.ceil(prevTok / blockSize));
+  const survivingTok = clean ? prevTok : matchedBlocks * blockSize;
+  const invTok = clean ? 0 : Math.max(0, prevTok - survivingTok);
+  const wastedS = invTok / 2800.0;
+
+  const dec = new TextDecoder();
+  const sample = dec.decode(A.bytes.slice(Math.max(0, div - 32), Math.min(A.bytes.length, div + 64))) + " " +
+                 dec.decode(B.bytes.slice(Math.max(0, div - 32), Math.min(B.bytes.length, div + 64)));
+  let cause = "history_mutation";
+  if (clean) cause = "clean_append_only";
+  else if (/<memory_context>/i.test(sample)) cause = "system_memory_injection";
+  else if (/202\d-\d{2}-\d{2}/.test(sample)) cause = "volatile_timestamp";
+  else if (path.startsWith("tools[")) cause = "tool_schema_drift";
+  else if (path.startsWith("system") || path.startsWith("messages[0]")) cause = "system_prompt_mutation";
+
+  const wStart = Math.floor(Math.max(0, div - 48) / 16) * 16;
+  const wEnd = Math.max(Math.min(A.bytes.length, div + 80), Math.min(B.bytes.length, div + 80));
+  const rows = [];
+  for (let off = wStart; off < wEnd; off += 16) {
+    const cells = [];
+    const lim = Math.min(16, Math.max(A.bytes.length - off, B.bytes.length - off));
+    for (let j = 0; j < lim; j++) {
+      const idx = off + j;
+      const pb = idx < A.bytes.length ? A.bytes[idx] : null;
+      const cb = idx < B.bytes.length ? B.bytes[idx] : null;
+      cells.push({
+        offset: idx,
+        pHex: pb !== null ? pb.toString(16).padStart(2, "0") : "--",
+        cHex: cb !== null ? cb.toString(16).padStart(2, "0") : "--",
+        cChr: (cb !== null && cb >= 32 && cb <= 126) ? String.fromCharCode(cb) : (cb !== null ? "·" : " "),
+        first: (!clean && idx === div),
+        ok: (pb === cb && idx < div)
+      });
+    }
+    rows.push({off, bust: (!clean && div >= off && div < off + 16), cells});
+  }
+  return {
+    clean, div, astPath: clean ? "append_tail" : `${path}@byte:${fieldOff}`,
+    cause, prevTok, matchedBlocks: clean ? totalBlocks : matchedBlocks,
+    totalBlocks, survivingTok, invTok, wastedS, rows
+  };
+}
+
+function render() {
+  try {
+    const a = JSON.parse(document.getElementById("jsonPrev").value);
+    const b = JSON.parse(document.getElementById("jsonCurr").value);
+    const d = computeDiff(a, b);
+    lastDiff = d;
+
+    document.getElementById("rulerTitle").textContent =
+      `Paged-Attention Block Ruler (${blockSize}-Token Pages)${simFix ? " · [SIMULATED PREFIX FIX]" : ""}`;
+    document.getElementById("stByte").textContent = d.clean ? "APPEND-ONLY" : `byte #${d.div}`;
+    document.getElementById("stByte").style.color = d.clean ? "var(--green)" : "var(--red)";
+    document.getElementById("stPath").textContent = d.astPath;
+    document.getElementById("stInv").textContent = `${d.invTok.toLocaleString()} tok`;
+    document.getElementById("stInv").style.color = d.clean ? "var(--green)" : "var(--red)";
+    document.getElementById("stWaste").textContent = `${d.wastedS.toFixed(3)} s`;
+    document.getElementById("stWaste").style.color = d.clean ? "var(--green)" : "var(--red)";
+    document.getElementById("rulerMeta").textContent =
+      `Matched ${d.matchedBlocks}/${d.totalBlocks} blocks (${d.survivingTok.toLocaleString()} KV tokens preserved) · Cause: ${d.cause}`;
+
+    const slots = 48;
+    const green = d.clean ? slots : Math.round((d.matchedBlocks / Math.max(1, d.totalBlocks)) * slots);
+    document.getElementById("rulerGrid").innerHTML = Array.from({length: slots}, (_, i) => {
+      const cls = i < green ? "blk match" : (i === green && !d.clean ? "blk bust-edge" : "blk bust-tail");
+      return `<div class="${cls}"></div>`;
+    }).join("");
+
+    const wf = document.getElementById("waterfallBox");
+    wf.innerHTML = d.rows.map(r => {
+      const hx = r.cells.map(c => {
+        const cls = c.first ? "hex-pair hex-first-bust" : (c.ok ? "hex-pair hex-ok" : "hex-pair hex-after");
+        return `<span class="${cls}" title="byte ${c.offset}">${c.pHex}/${c.cHex}</span>`;
+      }).join(" ");
+      const asc = r.cells.map(c => c.cChr).join("").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      return `<div class="wf-row ${r.bust ? 'bust-row' : ''}">
+        <span style="color:var(--dim)">0x${r.off.toString(16).padStart(6, "0")}</span>
+        <div>${hx}</div>
+        <span style="color:var(--muted)">${asc}</span>
+      </div>`;
+    }).join("");
+    const bustRow = wf.querySelector(".bust-row");
+    if (bustRow) bustRow.scrollIntoView({block: "center"});
+  } catch (e) {
+    document.getElementById("rulerMeta").textContent = `JSON Parse Error: ${e.message}`;
+  }
+}
+
+function exportRedactedSvg() {
+  if (!lastDiff) return;
+  const d = lastDiff;
+  const statusCol = d.clean ? "#22c55e" : "#ef4444";
+  const statusTxt = d.clean ? "PREFIX INTACT" : "PREFIX BUST";
+  const slots = 48;
+  const green = d.clean ? slots : Math.round((d.matchedBlocks / Math.max(1, d.totalBlocks)) * slots);
+  let rects = "";
+  for (let i = 0; i < slots; i++) {
+    const x = 32 + i * 17;
+    const fill = i < green ? "#22c55e" : "#ef4444";
+    const op = i < green ? "0.92" : (i === green && !d.clean ? "1.0" : "0.32");
+    rects += `<rect x="${x}" y="148" width="14" height="28" rx="3" fill="${fill}" fill-opacity="${op}"/>`;
+  }
+  const bustLabel = d.clean ? "NONE (APPEND-ONLY)" : `UTF-8 byte #${d.div}`;
+  const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="880" height="320" viewBox="0 0 880 320" font-family="Geist, Inter, sans-serif">
+  <rect width="880" height="320" rx="14" fill="#070a10" stroke="#1e293b" stroke-width="2"/>
+  <text x="32" y="40" fill="#38bdf8" font-size="11" font-weight="700" letter-spacing="1.4">FREEHOLDLABS · PROMPT-CACHE-XRAY · REDACTED PREFIX RECEIPT</text>
+  <text x="32" y="70" fill="#f8fafc" font-size="20" font-weight="700">Paged-Attention Block Ruler (${blockSize}-Token Pages)</text>
+  <text x="32" y="94" fill="#94a3b8" font-size="12.5" font-family="JetBrains Mono, monospace">AST Path: ${esc(d.astPath)} · Cause: ${esc(d.cause)}</text>
+  <rect x="692" y="26" width="156" height="66" rx="10" fill="#0d131f" stroke="${statusCol}" stroke-width="1.5"/>
+  <text x="770" y="54" text-anchor="middle" fill="${statusCol}" font-size="15" font-weight="800">${statusTxt}</text>
+  <text x="770" y="76" text-anchor="middle" fill="#cbd5e1" font-size="12" font-family="JetBrains Mono, monospace">-${d.invTok.toLocaleString()} KV tok</text>
+  <text x="32" y="134" fill="#94a3b8" font-size="11.5" font-family="JetBrains Mono, monospace">Matched Blocks: ${d.matchedBlocks}/${d.totalBlocks} (${d.survivingTok.toLocaleString()} tok preserved) · First Divergence: ${esc(bustLabel)}</text>
+  ${rects}
+  <text x="32" y="226" fill="#f8fafc" font-size="14" font-family="JetBrains Mono, monospace">Invalidated KV: ${d.invTok.toLocaleString()} tok · Wasted Prefill: ${d.wastedS.toFixed(3)} s (@ 2800 tok/s)</text>
+  <line x1="32" y1="266" x2="848" y2="266" stroke="#1e293b"/>
+  <text x="32" y="292" fill="#64748b" font-size="11" font-family="JetBrains Mono, monospace">prompt_text_redacted=true · freeholdlabs.org/advisory</text>
+</svg>`;
+  const blob = new Blob([svg], {type: "image/svg+xml"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `redacted-prefix-diff-${blockSize}tok.svg`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function loadPreset(key) {
+  const [p, c] = PRESETS[key];
+  document.getElementById("jsonPrev").value = JSON.stringify(p, null, 2);
+  document.getElementById("jsonCurr").value = JSON.stringify(c, null, 2);
+  render();
+}
+
+document.getElementById("presetSel").onchange = e => loadPreset(e.target.value);
+document.getElementById("jsonPrev").oninput = render;
+document.getElementById("jsonCurr").oninput = render;
+document.getElementById("btn16").onclick = () => { blockSize = 16; document.getElementById("btn16").classList.add("active"); document.getElementById("btn64").classList.remove("active"); render(); };
+document.getElementById("btn64").onclick = () => { blockSize = 64; document.getElementById("btn64").classList.add("active"); document.getElementById("btn16").classList.remove("active"); render(); };
+document.getElementById("btnSim").onclick = () => { simFix = !simFix; document.getElementById("btnSim").classList.toggle("sim-on", simFix); render(); };
+document.getElementById("btnSvg").onclick = exportRedactedSvg;
+
+loadPreset("owui");
+</script>
+</body>
+</html>
